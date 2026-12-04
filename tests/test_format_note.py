@@ -18,6 +18,7 @@ import pytest
 from ber_core.constants import (
     FORMAT_NOTE_MD, FORMAT_NOTE_XML, FORMAT_NOTES, format_note_for,
 )
+from ber_core.prevalence import PLACEHOLDERS as PREVALENCE_PLACEHOLDERS
 from ber_core.utils import ensure_format_note_placeholder
 
 TEMPLATES = sorted(Path("prompts").rglob("extract_pass*.txt"))
@@ -37,7 +38,7 @@ def test_every_template_formats_with_the_three_kwargs(path):
     # runs, so strip them the same way the loaders do.
     for token in ("{topic_name}", "{intervention_categories_str}",
                   "{outcome_domains_str}", "{topic_condition_field}",
-                  "{json_schema}", "{rules}"):
+                  "{json_schema}", "{rules}", *PREVALENCE_PLACEHOLDERS):
         raw = raw.replace(token, "X")
     body = raw.split("USER:", 1)[-1]
     body.format(full_text="TEXT", paper_id="10.1/a", format_note="NOTE")

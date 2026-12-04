@@ -183,7 +183,8 @@ STAGES: tuple[StageDef, ...] = (
         slug="classify",
         title="Screen",
         phase="screen",
-        step_ids=("3_classify_quick", "3_classify_screen", "4_enrich_screening"),
+        step_ids=("3_classify_quick", "3_classify_screen", "4_enrich_screening",
+                  "3_screen_prevalence"),
         # No blurb or step-count details on the screen page — the header stays a
         # bare title. The screening controls below speak for themselves, and the
         # raw "relevance: N | types: N | screened: N" counts were noise.
@@ -244,6 +245,10 @@ STAGES: tuple[StageDef, ...] = (
             "12_canonicalize_interventions",
             "categorize_interventions",
             "classify_intervention_indication",
+            # Prevalence reviews (pipeline.prevalence_steps).
+            "9_pass2_prevalence",
+            "prevalence_verify",
+            "prevalence_link_cohorts",
         ),
         # Config-declared topic-specific derivations (pipeline.extra_steps).
         step_id_prefixes=("extra:",),
@@ -281,7 +286,7 @@ STAGES: tuple[StageDef, ...] = (
         slug="view-dashboard",
         title="View dashboard",
         phase="publish",
-        step_ids=("13_build_bundle", "16_generate_dashboard"),
+        step_ids=("13_build_bundle", "16_generate_dashboard", "prevalence_synthesis"),
         kind="output",
         # No blurb — the ExportStage body's own controls ("View dashboard" button
         # + the opt-in publish toggle) explain the stage.

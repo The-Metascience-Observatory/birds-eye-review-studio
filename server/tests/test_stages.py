@@ -157,6 +157,14 @@ def test_every_canonical_step_belongs_to_a_stage(include_observational: bool) ->
     assert not orphans, f"canonical steps claimed by no stage: {orphans[0]['step_ids']}"
 
 
+def test_every_prevalence_step_belongs_to_a_stage() -> None:
+    """A prevalence review (review_type: prevalence) has its own run order."""
+    workspace = _workspace(review_type="prevalence")
+    resolved = st.resolve_stages(workspace)
+    orphans = [s for s in resolved if s["slug"] == "_other"]
+    assert not orphans, f"prevalence steps claimed by no stage: {orphans[0]['step_ids']}"
+
+
 def test_rct_only_review_skips_the_observational_step() -> None:
     """A declared step absent from THIS review resolves away rather than blocking."""
     workspace = _workspace(include_observational=False)

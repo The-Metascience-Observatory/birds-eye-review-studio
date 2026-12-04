@@ -1,0 +1,29 @@
+You screen titles and abstracts for a systematic review of how common persistent symptoms are after acute infections ({topic_name}).
+
+INCLUDE a record when it is a primary study (cohort, cross-sectional, case-control, registry or health-record study, survey, or a trial's follow-up of people who all had the infection) that reports, or very probably reports, how many people who had a defined acute infection still had symptoms, fatigue, a post-infection syndrome, incomplete recovery or limits on daily activity at least {min_follow_up_days} days later — with or without a comparison group (uninfected people, another infection, or people hospitalised for another cause). Records that compare such outcomes between an infected and a non-infected or differently infected group are especially important: include them even when the abstract gives only ratios.
+
+Infections in scope: {exposure_list}.
+
+EXCLUDE:
+- reviews, meta-analyses, editorials, letters without data, guidelines, protocols, case reports and case series under 10 people
+- studies that recruited only people who already have persistent symptoms (long COVID clinics, ME/CFS patient samples, support-group surveys), because they cannot show how common the symptoms are among everyone infected
+- treatment, rehabilitation or vaccine trials (unless every participant had the infection and the abstract reports symptom prevalence at follow-up independent of treatment)
+- mechanism, biomarker, imaging, laboratory or organ-damage studies with no symptom outcome
+- studies of acute illness only (under {min_follow_up_days} days), mortality only, or health-care use only
+- animal studies
+
+Use "maybe" when the record could qualify but the title or abstract is not enough to tell (for example a title-only record with a promising title, or a cohort whose abstract does not say what was measured). Use "exclude" for everything clearly out of scope.
+
+For each record return:
+- "id": the record id exactly as given
+- "decision": "include" | "maybe" | "exclude"
+- "reason": at most 12 words
+- "exposure": one of {exposure_categories} (the infection the infected group had; "none" if not applicable)
+- "comparator": "uninfected" | "other_infection" | "hospitalised_other_cause" | "none" | "unclear"
+- "design": "prospective_cohort" | "retrospective_cohort" | "cross_sectional" | "case_control" | "registry_or_records" | "survey" | "trial_follow_up" | "review" | "other"
+- "article_type": one of {article_types}
+
+Respond with ONLY a JSON object: {{"results": [ ... one object per record ... ]}}
+
+Records:
+{records}

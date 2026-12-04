@@ -111,6 +111,9 @@ def canonical_steps(
     RCT-only topics). ``generate_meta_analysis`` (off by default) opts the
     export step into forest-plot pooling (meta_analysis.json).
     """
+    if review_type(project.config) == "prevalence":
+        return prevalence_steps(project, since=since, fresh=fresh)
+
     cfg = _rel_config(project)
     data = project.data_dir
     abstracts = project.abstracts_dir
@@ -306,6 +309,70 @@ def canonical_steps(
 EXTRA_STEP_PREFIX = "extra:"
 
 
+#: Review types. ``intervention`` is every review this pipeline has run so far;
+#: ``prevalence`` asks how common an outcome is after an exposure, and extracts
+#: estimates (group x outcome x time point) instead of trial arms.
+REVIEW_TYPES = ("intervention", "prevalence")
+
+#: Pass-2 steps that need acquisition + staging prerequisites before them.
+PASS2_STEP_IDS = {"9_pass2_rct", "9_pass2_observational", "9_pass2_prevalence"}
+
+
+def review_type(config: dict) -> str:
+    """The config's ``review_type`` (default ``intervention``), validated."""
+    value = str((config or {}).get("review_type") or "intervention").strip().lower()
+    if value not in REVIEW_TYPES:
+        raise ValueError(f"config key 'review_type' must be one of {REVIEW_TYPES}, not {value!r}")
+    return value
+
+
+def prevalence_steps(project: proj_lib.Project, *, since: str | None = None,
+                     fresh: bool = False) -> list[Step]:
+    """The run order of a prevalence review.
+
+    search -> abstracts -> prevalence screen -> [download, convert, install,
+    convert supplements, stage: prerequisites] -> pass 2 (prevalence) ->
+    verification by a stronger model -> cohort linking + symptom names ->
+    synthesis bundle. Pass 2 decides full-text eligibility itself
+    (``eligibility.reports_prevalence``), so there is no pass 1.
+    """
+    cfg = _rel_config(project)
+    data = project.data_dir
+    search_args = ["--config", cfg, "--parallel"]
+    if since:
+        search_args += ["--since", since]
+    if fresh:
+        search_args.append("--fresh")
+    bundle_dir = project.project_dir / "dashboard"
+    steps = [
+        Step("1_search", 1,
+             "Search papers (incremental)" if (since or fresh) else "Search papers",
+             "search_papers.py", search_args, produces=[str(data / "search_dois.csv")]),
+        Step("2_fetch_abstracts", 2, "Fetch abstracts",
+             "fetch_abstracts.py", ["--config", cfg],
+             produces=[str(project.abstracts_dir) + "/"]),
+        Step("3_screen_prevalence", 3, "Screen abstracts (prevalence)",
+             "screen_prevalence.py", ["--config", cfg],
+             produces=[str(data / "prevalence_screening.csv"), str(data / "classifications.csv")]),
+        Step("9_pass2_prevalence", 12, "Extract pass 2 — prevalence estimates",
+             "extract_pass2.py",
+             ["--config", cfg, "--design-type", "prevalence",
+              "--input", str(project.project_dir / "eligible_prevalence")],
+             produces=[str(data / "prevalence_extractions.jsonl")]),
+        Step("prevalence_verify", 14, "Verify flagged estimates (stronger model)",
+             "verify_prevalence.py", ["--config", cfg],
+             produces=[str(data / "prevalence_verified.jsonl")]),
+        Step("prevalence_link_cohorts", 16, "Link repeat reports and name symptoms",
+             "link_prevalence_cohorts.py", ["--config", cfg],
+             produces=[str(data / "prevalence_cohorts.json")]),
+        Step("prevalence_synthesis", 17, "Pool estimates and build the bundle",
+             "synthesize_prevalence.py", ["--config", cfg, "--out-dir", str(bundle_dir)],
+             produces=[str(bundle_dir / "prevalence_bundle.json")]),
+    ]
+    steps.extend(extra_steps(project, cfg))
+    return steps
+
+
 def extra_steps(project: proj_lib.Project, cfg: str | None = None) -> list[Step]:
     """Build the config-declared ``extra_steps`` (topic-specific scripts).
 
@@ -402,10 +469,22 @@ def staging_mode(config: dict) -> str:
 
 
 def eligibility_steps(project):
-    """Pass 1 + staging — or nothing, for a review with ``staging: manual``."""
+    """Pass 1 + staging — or nothing, for a review with ``staging: manual``.
+
+    A prevalence review has no pass 1: its supplements are converted (pass 2
+    reads them) and the abstract screen's include/maybe set with full text is
+    staged.
+    """
     if staging_mode(project.config) == "manual":
         return []
     cfg = _rel_config(project)
+    if review_type(project.config) == "prevalence":
+        return [
+            Step("convert_supplements", 7, "Convert supplementary PDFs", "convert_supplements.py",
+                 ["--config", cfg]),
+            Step("stage_prevalence", 11, "Stage screened-in papers", "stage_prevalence.py",
+                 ["--config", cfg, "--execute", "--clean"]),
+        ]
     return [
         Step("8_extract_pass1", 10, "Full-text eligibility screen", "extract_pass1.py",
              ["--config", cfg], produces=[str(project.data_dir / "trial_extractions.jsonl")],
@@ -426,7 +505,7 @@ def execution_steps(project, selected, **acquisition_options):
     out, inserted = [], False
     selected_ids = {s.id for s in selected}
     for step in selected:
-        if step.id in {"9_pass2_rct", "9_pass2_observational"} and not inserted:
+        if step.id in PASS2_STEP_IDS and not inserted:
             out.extend(s for s in prerequisites if s.id not in selected_ids)
             inserted = True
         out.append(step)

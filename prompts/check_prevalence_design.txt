@@ -1,0 +1,42 @@
+You classify the DESIGN of one study for a systematic review of how common persistent symptoms are after acute infections ({topic_name}). You are given the start of the paper's full text (abstract and methods). Answer only from this text.
+
+Two questions matter.
+
+1. COMPARISON GROUP. Does the study include a group of people who did NOT have the index infection and who were assessed for the same symptoms or outcomes in the same study?
+   - "uninfected": people with no evidence of the infection (general population, seronegative, never tested positive)
+   - "test_negative": people who had symptoms or were tested at the same time and tested negative
+   - "other_infection": people who had a different infection (for example influenza when the index infection is COVID-19)
+   - "hospitalised_other_cause": people hospitalised or in intensive care for another cause
+   - "pre_infection_self": the SAME people measured before their infection (and no separate group)
+   - "none": no such group
+   These are NOT comparison groups: severity subgroups of infected people (hospitalised vs not, ICU vs ward), vaccinated vs unvaccinated infected people, variant or wave comparisons, treated vs untreated patients, infected people with vs without persistent symptoms, and published norms or literature values.
+   If more than one kind is present, give the first that applies in the order listed above.
+
+2. FOLLOW-UP. How were the symptom outcomes obtained?
+   - "prospective": participants were enrolled and the study itself then assessed their symptoms at one or more later times (questionnaire, interview, app, clinic visit, examination)
+   - "retrospective_records": outcomes come only from existing health records, insurance claims or registries (diagnosis codes, prescriptions), with no study contact
+   - "cross_sectional_recall": a single survey or visit, where people report current symptoms or recall past ones, with no earlier enrolment
+   - "unclear": the text does not say
+
+Return ONLY a JSON object:
+{{
+ "has_comparison_group": true | false,
+ "comparison_type": "uninfected" | "test_negative" | "other_infection" | "hospitalised_other_cause" | "pre_infection_self" | "none",
+ "same_instrument_both_groups": true | false | null,
+ "follow_up": "prospective" | "retrospective_records" | "cross_sectional_recall" | "unclear",
+ "n_exposed": <number of people with the index infection analysed, or null>,
+ "n_comparison": <number of people in the comparison group, or null>,
+ "quote": "<one sentence copied EXACTLY from the text that names the comparison group; null when there is none>",
+ "note": "<at most 20 words, only if something is unusual>"
+}}
+
+"same_instrument_both_groups" is true when the comparison group answered the same questionnaire or had the same assessment as the infected group; null when there is no comparison group or the text does not say.
+"has_comparison_group" is true only for the first four types ("pre_infection_self" is false).
+The quote must be copied character for character from the text below. Do not paraphrase.
+
+Paper: {paper_id}
+Title: {title}
+
+=== START OF PAPER TEXT ({source}) ===
+{text}
+=== END OF TEXT (the paper may continue) ===

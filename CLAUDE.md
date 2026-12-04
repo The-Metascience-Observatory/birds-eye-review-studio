@@ -323,6 +323,8 @@ exported. Names that are easy to get wrong:
 | `SEMANTIC_SCHOLAR_API_KEY`, `ENTREZ_EUTILS_API_KEY`, `SCOPUS_API_KEY`, `DIMENSIONS_API_KEY`, `CROSSREF_API_KEY` | search / abstracts / enrichment |
 | `PUBPEER_DEVKEY` | INSPECT-SR PubPeer lookups (unavailable without it) |
 | `BER_LLM_PROVIDER`, `OPENROUTER_API_KEY`, `BER_USAGE_*` | CLI provider selection, usage guard |
+| `BER_SCREEN_PROVIDER`, `BER_ANTHROPIC_ENV_FILE` | standalone abstract screening (`classify.py`, `screen_prevalence.py`) defaults to `anthropic_key`, key from `ANTHROPIC_API_KEY` else `~/.config/ber/anthropic.env` (`environment.use_screening_provider`, exclusive injection; managed runs untouched); no key -> `BER_LLM_PROVIDER` with a warning |
+| `BER_LLM_FALLBACK_PROVIDER` | standalone runs only: `claude_cli` to switch from an `anthropic_key` that has run out of credit to the host login (never for a scoped/managed caller). Without it, credit exhaustion stops the run with exit 2 |
 
 Keys sent as URL query params (OpenAlex, NCBI) are redacted from logs
 (`utils.redact_secrets`). `download_pdfs.py` loads this repo's `.env.local`
@@ -372,6 +374,26 @@ once cost every table-only outcome across a corpus. Guardrails:
   unless `--execute`). Benchmarking converters: `docs/conversion-benchmark.md`.
 - `convert_pdfs.py --html-only` converts `.fulltext.html`-only papers via docling;
   it skips papers with XML **or a PDF**, so it never preempts the better route.
+
+## Paper audit and treatment map (optional, outside the run)
+
+`scripts/paper_audit.py` (`ber_core/paper_audit.py`) and
+`scripts/build_trial_map.py` (`ber_core/trial_map.py`) read a bundle feed and
+write `data/paper_audit.json` / `data/trial_map.json`, which the export copies
+through. Design and invariants: `docs/paper-audit.md`. The ones that bite:
+- A screen flag is never a finding. Only verifier-upheld issues are exported, each
+  with `checked_by`; a quote not found in the exact text sent to the model
+  withholds the issue (`Source.verify`).
+- Do not ask a model to "show its reasoning/working" in these prompts: Sonnet's
+  `reasoning_extraction` safeguard cuts the reply off. Ask for a `calculation`
+  field (numbers, where printed, equations) instead.
+- Toolkit checks run through the `metascience` CLI, whitelisted in
+  `TOOL_WHITELIST`; never import the toolkit.
+- `trial_map/taxonomy.json` is generated once and then hand-owned; re-runs only
+  file new treatment names, so the layout is stable between releases.
+- `classify.py screen`, `convert_pdfs.py` and `download_pdfs.py` take
+  `--only-dois` for incremental updates; a missing list file is an error, never
+  a silent whole-corpus run.
 
 ## Conventions & gotchas
 

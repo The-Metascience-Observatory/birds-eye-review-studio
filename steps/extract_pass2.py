@@ -55,6 +55,7 @@ from ber_core.utils import (
     project_paths, resolve_input_dir, discover_papers, read_best_text, PaperRef,
     xml_plain_text,
 )
+from ber_core import prevalence
 from ber_core.constants import format_note_for
 from ber_core.extraction_inputs import (
     build_extraction_inputs, merge_extraction_records, stamp_extraction_source,
@@ -109,6 +110,11 @@ _CONDENSED_ADDENDUM = _RETRY_RESUME_PROMPT
 
 # Module-level state set from CLI args in main()
 _MODEL = "sonnet"
+#: "rct" | "observational" | "prevalence". Prevalence reviews extract estimates
+#: (group x outcome x time point), not trial arms: a different schema
+#: (prompts/extract_pass2_prevalence.txt), merged and checked by ber_core.prevalence.
+_DESIGN_TYPE = "rct"
+_CONFIG: dict = {}
 _WRITE_LOCK = threading.Lock()
 _OUTPUT_PATH: Path | None = None
 
@@ -264,6 +270,11 @@ def _load_prompt_parts(
     # Defaults to the long_covid key so existing topics are unaffected.
     topic_condition_field = topic.get("condition_field", "long_covid_definition")
 
+    if design_type == "prevalence":
+        # Its own vocabularies (config `prevalence:`); the trial blocks that
+        # extraction_pass2_fields switches off do not exist in this schema.
+        raw = prevalence.fill_prompt(raw, cfg)
+        field_flags = None
     raw = raw.replace("{topic_name}", topic_name)
     raw = raw.replace("{intervention_categories_str}", intervention_categories_str)
     raw = raw.replace("{outcome_domains_str}", outcome_domains_str)
@@ -339,7 +350,8 @@ def _parse_extraction(response: str, paper_id: str) -> dict | None:
         parsed = parse_json_response(response, paper_id)
     if parsed is None:
         return None
-    if not any(key in parsed for key in _CORE_SECTIONS):
+    core = prevalence.CORE_SECTIONS if _DESIGN_TYPE == "prevalence" else _CORE_SECTIONS
+    if not any(key in parsed for key in core):
         # The generic JSON reader can recover a nested object when the outer
         # payload is malformed. A lone arm/design object is not an explicit
         # all-null extraction and must never become an eligibility verdict.
@@ -836,6 +848,77 @@ def extract_one(ref: PaperRef, seq: int, total: int,
         return {"_status": "parse_error", "_cost": cost_usd, "_input_tokens": input_tokens,
                 "_output_tokens": output_tokens, "n_outcomes": 0, "n_effects": 0}
 
+    if design_type == "prevalence":
+        quote_texts = [full_text]
+        batch_audit = [{"batch_id": inputs.batches[0].batch_id,
+                        "source": inputs.batches[0].source, "status": "ok"}]
+        for batch in inputs.batches[1:]:
+            context = json.dumps({"groups": result.get("groups") or []},
+                                 ensure_ascii=False, separators=(",", ":"))
+            more = _build_prompt(batch.text, "md" if batch.source_kind == "supplement"
+                                 else batch.source_kind)
+            more += ("\n\nThis is another source section from the SAME paper, source "
+                     + batch.source + ". Extract only the estimates and contrasts found in "
+                     "this section. Reuse the group_id of a group below when it is the same "
+                     "group; give any new group a new id. Do not repeat entries from the "
+                     "earlier sections.\nGroups so far:\n" + context)
+            log_status(seq, total, "BATCH", f"{batch.batch_id}: {len(batch.text):,} chars")
+            try:
+                extra = _run_extraction(more, paper_id, seq, total)
+            except Exception as exc:
+                if run_halted():
+                    return {**_HALTED, "_cost": cost_usd, "_input_tokens": input_tokens,
+                            "_output_tokens": output_tokens}
+                inputs.issues.append({"code": "batch_failed", "source": batch.source,
+                                      "batch_id": batch.batch_id, "detail": str(exc)[:300]})
+                batch_audit.append({"batch_id": batch.batch_id, "source": batch.source,
+                                    "status": "error"})
+                continue
+            cost_usd += extra.cost
+            elapsed += extra.elapsed
+            input_tokens += extra.input_tokens
+            output_tokens += extra.output_tokens
+            if extra.status == "halted":
+                return {**_HALTED, "_cost": cost_usd, "_input_tokens": input_tokens,
+                        "_output_tokens": output_tokens}
+            if extra.result is None:
+                status = extra.status or "parse_error"
+                inputs.issues.append({"code": "batch_failed", "source": batch.source,
+                                      "batch_id": batch.batch_id, "status": status})
+                batch_audit.append({"batch_id": batch.batch_id, "source": batch.source,
+                                    "status": status})
+                continue
+            result = prevalence.merge_records(result, extra.result, batch.source)
+            quote_texts.append(batch.text)
+            batch_audit.append({"batch_id": batch.batch_id, "source": batch.source,
+                                "status": "ok"})
+        haystack = "\n\n".join(quote_texts)
+        issues = prevalence.validate_record(result, _CONFIG, haystack,
+                                            alt_text=xml_plain_text(haystack))
+        eligible = (result.get("eligibility") or {}).get("reports_prevalence")
+        n_est = len(result.get("estimates") or [])
+        n_con = len(result.get("contrasts") or [])
+        n_err = sum(1 for i in issues if i["severity"] == "error")
+        n_warn = sum(1 for i in issues if i["severity"] == "warning")
+        manifest = {**inputs.manifest(), "packaging": input_packaging,
+                    "batch_results": batch_audit}
+        result["_status"] = "ineligible" if eligible is False else "ok"
+        result["_model"] = _MODEL
+        result["_text_source"] = text_source
+        result["_source_file"] = _source_file_for(ref, text_source)
+        result["_extraction_inputs"] = manifest
+        # Reported, never enforced: the validator finds entries a reviewer or a
+        # stronger model must look at; it does not decide what is kept.
+        result["_validation"] = {"errors": n_err, "warnings": n_warn,
+                                 "issues": [i for i in issues if i["severity"] != "info"]}
+        log_status(seq, total, "DONE" if eligible is not False else "SKIP",
+                   f"{n_est}est  {n_con}con  {n_err}err  ${cost_usd:.3f}  {elapsed:5.1f}s"
+                   + ("" if eligible is not False else "  ineligible"))
+        _write_result(result)
+        return {"_status": result["_status"], "_cost": cost_usd,
+                "_input_tokens": input_tokens, "_output_tokens": output_tokens,
+                "n_outcomes": n_est, "n_effects": n_con}
+
     def _remaining_batches(result, inputs, first_text, text_source):
         nonlocal cost_usd, elapsed, input_tokens, output_tokens
         result = stamp_extraction_source(result, inputs.batches[0].source)
@@ -1086,7 +1169,7 @@ def main():
         "--config", required=True,
         help="Path to the review's YAML config")
     parser.add_argument(
-        "--design-type", default="rct", choices=["rct", "observational"],
+        "--design-type", default="rct", choices=["rct", "observational", "prevalence"],
         help="Study design type: 'rct' (default) or 'observational'. "
              "Determines which prompt template and postprocessing rules to use.")
     parser.add_argument(
@@ -1172,7 +1255,8 @@ def main():
     set_log_dest_dir(paths["project_dir"] / "claude_code_logs")
 
     # Set module globals
-    global _MODEL, _OUTPUT_PATH
+    global _MODEL, _OUTPUT_PATH, _DESIGN_TYPE, _CONFIG
+    _DESIGN_TYPE, _CONFIG = args.design_type, cfg
     _MODEL = resolve_model(args.model or cfg.get("models", {}).get("extraction_pass2", "sonnet"))
 
     # Load and fill prompt template, gated by the review's extraction_pass2_fields.
@@ -1209,7 +1293,8 @@ def main():
     # staging never ran, and the honest answer is to say so rather than to
     # quietly extract something else.
     configured = configured_dir(
-        cfg, "eligible_trials" if args.design_type == "rct" else "observational_treatment")
+        cfg, {"rct": "eligible_trials", "prevalence": "eligible_prevalence"}.get(
+            args.design_type, "observational_treatment"))
     staged_dir = paths["project_dir"] / f"eligible_{args.design_type}"
     input_dir = resolve_input_dir(args.input, configured, staged_dir)
 
@@ -1228,6 +1313,8 @@ def main():
         default_output = Path(args.output)
     elif args.design_type == "rct":
         default_output = paths["data_dir"] / "trial_extractions_pass2.jsonl"
+    elif args.design_type == "prevalence":
+        default_output = paths["data_dir"] / "prevalence_extractions.jsonl"
     else:
         default_output = paths["data_dir"] / "observational_extractions.jsonl"
 

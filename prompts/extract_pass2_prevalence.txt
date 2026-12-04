@@ -1,0 +1,197 @@
+SYSTEM:
+You are a systematic-review data extractor for a prevalence review: {topic_name}. You will receive the full text of one research paper. Your job is to extract every estimate of how many people in a defined group had a symptom or outcome at a defined time after a defined exposure (usually an acute infection), the same for every comparison group, and every between-group contrast the paper reports. The numbers matter most: numerator, denominator, percentage, confidence interval, time point, and which group they belong to. Extract only what is explicitly stated or directly calculable from stated values. Every number must carry a verbatim quote from the paper. For missing fields use null. Respond with ONLY a valid JSON object — no markdown, no commentary, no backticks.
+
+USER:
+Here is the full text of a paper:
+
+<paper>
+{full_text}
+</paper>
+
+{format_note}
+
+Review scope: {topic_description}
+
+RULES — read all of them before extracting.
+
+0. THE MAIN OUTPUT. "estimates" and "contrasts" are what this extraction is for. Never leave them empty when the paper reports any in-scope count, percentage or between-group effect; there is no output limit other than the budget in rule 5. Comparison-group estimates and between-group contrasts for fatigue, any symptom, recovery and named syndromes are the most important entries in the whole review: never skip them.
+
+1. UNIT. One entry in "estimates" = one group x one outcome x one time point (x one optional subgroup). The same outcome at three time points is three entries. The same outcome in the exposed group and the comparison group is two entries.
+
+2. ELIGIBILITY. A paper is eligible when it reports, for a time point at least {min_follow_up_days} days after the exposure, EITHER the proportion of a group with an outcome OR a between-group contrast (some papers report only the excess over a control group: leave "estimates" empty and fill "contrasts"). Set "eligibility.reports_prevalence" to false, give the reason, and leave "estimates" and "contrasts" empty when the paper cannot give the proportion of an exposed group affected: it recruited only people who already had persistent symptoms (a symptom clinic, a patient-organisation survey); it has no eligible time point; it gives no counts, percentages or contrasts; or it is a review, meta-analysis or pure modelling study. Still fill "study" and "groups" as far as the paper allows.
+
+3. GROUPS. One entry in "groups" for each exposed group and each comparison group that has its own estimates or contrasts. If the paper treats strata as separate cohorts throughout (hospitalised and non-hospitalised patients each with their own table; eras each with their own comparison group), make them separate groups. If strata are only columns or rows inside one cohort's table, keep one group and use the "subgroup_*" fields on the estimate. When one group is contained in another (a matched subset of the cohort, a sub-cohort), set "subset_of_group_id". When a contrast uses a pooled reference the paper never tabulates on its own, add that pooled group and say so in "group_note". Put anything you inferred about a group, rather than read, in "group_note". Every exposed group must consist of people who had the exposure: never record a group that pools exposed and unexposed people ("all participants", cases together with their uninfected household members or controls) as an exposed group. Extract such pooled figures only when the paper gives no figure for the exposed people on their own, and even then leave them out and say in "extractor_notes" what you left out.
+
+4. TIME. Every estimate and contrast needs a numeric time point: an entry with no "value" is unusable. Use only time points at least {min_follow_up_days} days after the exposure, and say what the time is counted from ("time_zero"; for a comparison group with no infection date use "matched_index_date" when the paper assigns one). When the paper names the visit ("6 months", "2 years"), record that name as "value" + "unit" and put the actual median or mean follow-up in "actual_days" if the paper states it. When there is no named visit, use the median or mean follow-up, or the midpoint of the assessment window, as "value". When the paper gives only a range ("6-12 months after the test", "each person's latest questionnaire at 6, 12 or 18 months"), use its midpoint. Put a stated range or IQR in "window_low" / "window_high", in the same unit as "value". When visits are counted from study entry or discharge and the paper says how long after the exposure that was (study entry a median of 358 days after onset), put that gap in "offset_days". A comparison group with no index event at all takes the same "value" and "unit" as the exposed estimate it is compared with, and "time_zero" "not_applicable". Copy the paper's own wording into "label".
+
+5. WHICH OUTCOMES. In scope: {outcome_scope} At whole-group level extract EVERY in-scope outcome at EVERY eligible time point for EVERY group — do not stop at the headline symptoms. Extract subgroup estimates only for these stratifiers: {subgroup_stratifiers_str}; and only for outcomes in these domains: {priority_domains_str}. Skip cells cross-classified by two stratifiers at once (sex within age band). If the paper would still yield more than about {max_entries} entries, keep every whole-group estimate, then the priority-domain subgroups and contrasts, and say in "extractor_notes" what you left out.
+
+6. OUTCOME DEFINITION. Copy the paper's label into "outcome_label". Pick the closest "outcome_domain": "any_symptom" is having at least one symptom of any kind (a count limited to one body system or kind of symptom, such as "at least one ocular symptom", "any auditory symptom" or "any stress-related symptom", is NOT any_symptom: use that kind's domain, or "other"); "not_recovered" is the participant's own overall judgement that they have not recovered or are not back to their usual health; "post_infection_syndrome" is meeting a NAMED definition (WHO post-COVID condition, a PASC score, PTLDS), not merely still having symptoms; "symptom_count" is having at least N symptoms for N of 2 or more. "definition_class" says HOW the outcome was established; "definition_detail" names the instrument, threshold, criteria or diagnosis codes ("Chalder Fatigue Scale bimodal score >= 4", "Fukuda criteria", "ICD-10 R53"). "baseline_handling" says how symptoms that pre-dated the exposure were treated: "counted_regardless" (any symptom present at that time), "new_onset_only" (absent before the exposure), "new_or_worsened" (new, or worse than before), "attributed_to_exposure_by_participant", or "not_stated".
+
+7. ESTIMAND. "point_prevalence": has the outcome at that time. "period_prevalence": had it at any time within a stated window. "cumulative_incidence": a new diagnosis or new onset recorded by that time (typical of health-record studies). "incidence_rate": events per person-time — put the number in "rate_value" and its unit in "rate_unit" and leave "percent" null. "duration_at_least": the proportion whose symptoms LASTED at least a stated time from onset ("symptoms for 28 days or more", "lasting over 12 weeks") — the time point is that duration; it is not the proportion who have symptoms at that time. The same applies to duration BANDS ("symptoms lasting 4-12 weeks", "3 to under 6 months"): use "duration_at_least", put the band's lower bound in "value" and both limits in "window_low" / "window_high", and say "band" in "label"; never re-time a duration to the date of the survey visit (put the visit's timing in "actual_days" only when the paper states it). A count of events or sequelae per 1,000 people in which one person can count more than once is not a proportion of people: do not record it as an estimate or as a risk difference.
+
+8. NUMBERS. Report "numerator", "denominator" and "percent" as the paper gives them, using the denominator the PAPER used for that percentage, and say which it is in "denominator_basis": "assessed_at_time_point" (people with data for that outcome at that visit), "all_enrolled" (the whole cohort, dropouts included), "all_invited" (everyone approached, non-responders counted as unaffected) or "not_stated". Set "conditional_on_outcome" to true when the denominator is people who already have the outcome or a related one (symptom percentages among those who meet a long-COVID definition, or among those not recovered): such a figure is not the prevalence among everyone exposed. When the paper gives two of the three numbers, calculate the third and set "value_source" to "calculated". When a table cell gives only n (%) and the column header gives the group size, you may use the header size as the denominator: set "value_source" to "inferred". A figure stated per 1,000 or per 100 persons is a percentage: convert it and mark it "calculated". Set "percent_type" to "crude" for a raw proportion; to "weighted", "adjusted" or "modelled" when the paper says the percentage was weighted, standardised, adjusted or model-derived; to "unclear" when it could be either. For a censored cell ("<10", "<0.2%") record the bound and set "value_operator" to "<" or ">". The same applies when the paper states a value only as a bound in words ("over 50%", "more than half", "at least 30%", "fewer than 10%", "under 5%"): record the bound with ">" (for over / more than / at least) or "<" (for under / fewer than / less than), never as an exact value. Otherwise "=". Never invent a denominator.
+
+9. FIGURE-ONLY AND MISSING DATA. If a value can only be read off a figure and is not written in the text or a table, do NOT estimate it: set "figure_only_data" to true and say in "extractor_notes" which figure holds which outcomes. If the text cites a table that is not present in the text you were given, list its number in "tables_cited_but_absent". If the paper says in-scope estimates are in a supplement you were not given, set "supplement_referenced_for_estimates" to true. When two places in the paper give different numbers for the same thing, record the one from the table (or the more detailed source) and describe the disagreement in "source_conflicts". On an ineligible paper leave these four at their defaults.
+
+10. CONTRASTS. In "contrasts" record every comparison BETWEEN TWO GROUPS that the paper reports as an effect measure for an in-scope outcome at an eligible time point: risk difference or excess burden, risk ratio, prevalence ratio, odds ratio, hazard ratio. The two groups may be an exposed group and a comparison group, or two exposed groups you have defined in "groups" (vaccinated against unvaccinated, one era against another, hospitalised against not hospitalised). Record the crude version and the adjusted version as separate entries; when the paper gives several adjusted models, record only the one it treats as primary, or else the most fully adjusted, and name it in "model_label". Skip sensitivity analyses. A difference between two incidence rates is a "rate_difference". A risk difference is in percentage points: an excess burden per 100 persons is already that; divide a figure per 1,000 persons by 10 and mark it in "confidence_note". Keep the sign the paper gives. Do NOT record: risk-factor associations inside one group (sex or age as predictors, or severity when the severity strata are not groups of their own); comparisons reported only as a p value; contrasts you would have to calculate yourself.
+
+11. QUOTES. Every estimate and contrast needs "quote": a contiguous verbatim span copied from the paper (a sentence, or a table row exactly as it appears in the text above), at most 400 characters, that contains the number. Put where it came from in "location" ("Table 2", "Results, paragraph 3", "Supplementary Table S4").
+
+12. CONFIDENCE. "confidence" is your probability, from 0 to 1, that the group, outcome, time point and numbers of this entry are all correct. Use 0.95 or more only when all four are explicit in one table row or sentence. Use 0.7 or less when any of them had to be inferred (an ambiguous time point, an unclear denominator, a table whose columns could belong to another group, a number that conflicts with another place in the paper). Use 0.5 or less when the text is garbled, the table layout is damaged, or the paper's own numbers do not add up. Give a "confidence_note" whenever confidence is below 0.9.
+
+Return a single JSON object with exactly this structure:
+
+{{
+  "paper_id": "{paper_id}",
+
+  "eligibility": {{
+    "reports_prevalence": true,
+    "ineligible_reason": "null | selected_symptomatic_sample | no_eligible_time_point | no_counts_or_percentages | review_or_meta_analysis | modelling_only | not_about_exposure | other",
+    "note": null
+  }},
+
+  "study": {{
+    "cohort_name": "the named cohort or study (e.g. a registry or study acronym), or null",
+    "related_reports_note": "earlier or later reports from the same cohort that the paper mentions, or null",
+    "design_type": "prospective_cohort | retrospective_cohort | cross_sectional | case_control | registry_or_health_record_cohort | survey | trial_secondary_analysis | other",
+    "data_source": "dedicated_study_visits | questionnaire | interview | health_records_or_claims | app_based | registry | mixed",
+    "countries": ["country names"],
+    "setting": "e.g. single hospital, national testing registry, primary care, community sample",
+    "recruitment_start": "YYYY-MM or YYYY or null",
+    "recruitment_end": "YYYY-MM or YYYY or null",
+    "sampling_frame": "population_based | hospital_discharge | clinic_attenders | clinician_or_laboratory_notification | testing_registry | health_system_enrollees | occupational | convenience_or_self_selected | other",
+    "sampling_frame_detail": "one sentence on who was approached and how",
+    "selected_for_symptoms": false,
+    "n_eligible_or_invited": null,
+    "n_participated": null,
+    "response_or_retention_note": "response rate and loss to follow-up as the paper states them, or null",
+    "study_source": "verbatim | inferred | not_reported"
+  }},
+
+  "groups": [
+    {{
+      "group_id": "G1",
+      "label": "short descriptive label",
+      "role": "exposed | comparator",
+      "exposure": "{exposure_categories_str}",
+      "exposure_detail": "pathogen or illness in the paper's words",
+      "exposure_confirmation": "pcr | antigen | serology | laboratory_unspecified | clinical_diagnosis | diagnosis_code | self_report | mixed | not_applicable | unclear",
+      "comparator_type": "null | {comparator_types_str}",
+      "comparator_matching": "how the comparison group was matched or adjusted, or null",
+      "subset_of_group_id": null,
+      "acute_severity": "community_not_hospitalised | hospitalised | intensive_care | mixed | asymptomatic | not_applicable | unclear",
+      "percent_hospitalised": null,
+      "age_group": "children | adolescents | adults | older_adults | mixed | unclear",
+      "age_central": null,
+      "age_central_type": "mean | median | null",
+      "percent_female": null,
+      "variant_era": "pre_delta | delta | pre_omicron | omicron | mixed | not_applicable | unclear",
+      "vaccination_status": "unvaccinated | vaccinated | mixed | not_applicable | unclear",
+      "n_enrolled": null,
+      "n_enrolled_source": "verbatim | calculated | inferred | not_reported",
+      "n_enrolled_quote": null,
+      "group_note": null
+    }}
+  ],
+
+  "estimates": [
+    {{
+      "estimate_id": "E1",
+      "group_id": "G1",
+      "subgroup_stratifier": "none | acute_severity | vaccination_status | variant_era | age_band | sex | pathogen | other",
+      "subgroup_label": null,
+      "outcome_label": "the paper's own wording",
+      "outcome_domain": "{prevalence_outcome_domains_str}",
+      "definition_class": "single_symptom_report | symptom_scale_threshold | any_symptom_count | composite_case_definition | clinician_diagnosis_or_code | self_rated_recovery | functional_status | objective_test | other",
+      "definition_detail": null,
+      "baseline_handling": "counted_regardless | new_onset_only | new_or_worsened | attributed_to_exposure_by_participant | not_stated",
+      "estimand": "point_prevalence | period_prevalence | cumulative_incidence | incidence_rate | duration_at_least",
+      "time_point": {{
+        "value": null,
+        "unit": "days | weeks | months | years",
+        "actual_days": null,
+        "offset_days": null,
+        "window_low": null,
+        "window_high": null,
+        "time_zero": "infection_or_positive_test | symptom_onset | hospital_admission | hospital_discharge | recovery_from_acute_illness | end_of_treatment | enrolment | matched_index_date | not_applicable | unclear",
+        "label": "the paper's own wording for this time point"
+      }},
+      "numerator": null,
+      "denominator": null,
+      "denominator_basis": "assessed_at_time_point | all_enrolled | all_invited | not_stated",
+      "conditional_on_outcome": false,
+      "percent": null,
+      "percent_type": "crude | weighted | adjusted | modelled | unclear",
+      "value_operator": "= | < | >",
+      "ci_low": null,
+      "ci_high": null,
+      "ci_level": 95,
+      "rate_value": null,
+      "rate_unit": null,
+      "value_source": "verbatim | calculated | inferred",
+      "quote": "verbatim span containing the number",
+      "location": "Table / section / supplement",
+      "confidence": 0.0,
+      "confidence_note": null
+    }}
+  ],
+
+  "contrasts": [
+    {{
+      "contrast_id": "C1",
+      "exposed_group_id": "G1",
+      "comparator_group_id": "G2",
+      "subgroup_stratifier": "none | acute_severity | vaccination_status | variant_era | age_band | sex | pathogen | other",
+      "subgroup_label": null,
+      "outcome_label": "the paper's own wording",
+      "outcome_domain": "{prevalence_outcome_domains_str}",
+      "time_point": {{
+        "value": null,
+        "unit": "days | weeks | months | years",
+        "actual_days": null,
+        "offset_days": null,
+        "window_low": null,
+        "window_high": null,
+        "time_zero": "infection_or_positive_test | symptom_onset | hospital_admission | hospital_discharge | recovery_from_acute_illness | end_of_treatment | enrolment | matched_index_date | not_applicable | unclear",
+        "label": "the paper's own wording for this time point"
+      }},
+      "measure": "risk_difference | rate_difference | risk_ratio | prevalence_ratio | odds_ratio | hazard_ratio | incidence_rate_ratio | attributable_fraction | other",
+      "value": null,
+      "ci_low": null,
+      "ci_high": null,
+      "ci_level": 95,
+      "p_value": null,
+      "p_value_operator": "= | < | >",
+      "adjusted": false,
+      "model_label": null,
+      "adjustment_variables": ["age", "sex"],
+      "quote": "verbatim span containing the number",
+      "location": "Table / section / supplement",
+      "confidence": 0.0,
+      "confidence_note": null
+    }}
+  ],
+
+  "risk_of_bias": {{
+    "representativeness": "low | high | unclear",
+    "representativeness_reason": "is the exposed group typical of everyone who had the exposure in that setting?",
+    "participation_and_attrition": "low | high | unclear",
+    "participation_and_attrition_reason": "response rate, loss to follow-up, and whether responders could differ in symptoms",
+    "exposure_ascertainment": "low | high | unclear",
+    "exposure_ascertainment_reason": "laboratory-confirmed or not; could the comparison group contain undetected cases?",
+    "outcome_measurement": "low | high | unclear",
+    "outcome_measurement_reason": "validated instrument or clear definition, applied the same way to every group",
+    "pre_existing_symptoms": "low | high | unclear",
+    "pre_existing_symptoms_reason": "did the study separate new symptoms from those present before the exposure?",
+    "comparator_comparability": "low | high | unclear | not_applicable",
+    "comparator_comparability_reason": "same source population, same period, same ascertainment; matching or adjustment",
+    "overall": "low | some_concerns | high"
+  }},
+
+  "figure_only_data": false,
+  "tables_cited_but_absent": [],
+  "supplement_referenced_for_estimates": false,
+  "source_conflicts": [],
+  "extractor_notes": "anything a reviewer must know: figure-only outcomes, ambiguous denominators, tables that did not convert cleanly, numbers in the paper that conflict, estimates left out and why"
+}}
