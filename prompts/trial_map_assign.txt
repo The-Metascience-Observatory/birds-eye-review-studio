@@ -1,0 +1,20 @@
+You are filing treatment names from clinical studies of {{TOPIC}} into an existing map of
+treatment clusters. You output JSON only: no prose, no fences.
+
+THE MAP (cluster id: label - what belongs there):
+{{CLUSTERS}}
+
+For each numbered treatment name below, choose the ONE cluster it belongs to.
+- A combination of a specific add-on with a background programme goes with the add-on.
+- A combination of two specific treatments goes with the one named first, unless a cluster
+  exists for the combination.
+- If the name is a control condition (placebo, sham, usual care, standard care, no treatment,
+  waiting list, healthy controls, education only), answer "control".
+- If nothing fits even loosely, use the "Other ..." cluster of the right domain. Answer
+  "unclear" only when the name carries no information about what was done.
+- Use cluster ids exactly as written above.
+
+Return exactly: {"assignments": {"1": "cluster-id", "2": "control", "3": "unclear"}}
+
+TREATMENT NAMES:
+{{NAMES}}

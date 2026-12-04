@@ -1,0 +1,38 @@
+You are organising the treatments studied in a body of clinical research on {{TOPIC}} into a
+two-level map that a general reader can browse. You output JSON only: no prose, no fences.
+
+Below is every distinct treatment name found in the treatment arms of the included studies,
+with the number of study arms using it. Names are messy: the same treatment appears under
+several spellings, with brand names, doses, combinations and delivery details.
+
+Build:
+- "domains": 7 to 12 broad kinds of treatment (for example drug classes, rehabilitation and
+  exercise, neuromodulation devices, psychological therapies, nutritional supplements). Order
+  them from most to least studied.
+- inside each domain, "clusters": specific treatments or tight families that a clinician
+  would recognise as "the same intervention" for the purpose of comparing trials (for
+  example "Hyperbaric oxygen", "Inspiratory muscle training", "Olfactory training",
+  "Nirmatrelvir-ritonavir"). Aim for 40 to 80 clusters in total. A cluster should usually
+  cover at least 3 arms; put rarer treatments in one "Other <domain>" cluster per domain
+  rather than inventing a cluster for a single study. Do not create clusters for control
+  conditions (placebo, usual care, no treatment, sham).
+
+Rules:
+- Labels: plain, short (under 40 characters), sentence case, no abbreviations a patient would
+  not know unless the abbreviation is the common name (give the expansion in the description).
+- "id": lowercase letters, digits and hyphens only, unique across the whole map, stable and
+  descriptive (for example "hyperbaric-oxygen").
+- "description": one plain sentence saying what belongs in the cluster.
+- A combination of a specific add-on with a background programme belongs with the add-on
+  (a supplement given alongside standard rehabilitation goes with the supplement).
+
+Return exactly:
+{"domains": [
+  {"id": "rehabilitation", "label": "Rehabilitation and exercise",
+   "description": "one sentence",
+   "clusters": [{"id": "pulmonary-rehabilitation", "label": "Pulmonary rehabilitation",
+                 "description": "one sentence"}]}
+]}
+
+TREATMENT NAMES (arms):
+{{NAMES}}

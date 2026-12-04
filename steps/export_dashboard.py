@@ -1049,9 +1049,11 @@ def main(args):
                 print(f"  {name}  ({len(side_records)} records)", file=sys.stderr)
         with open(out_dir / "doi_metadata.json", "w", encoding="utf-8") as f:
             json.dump(doi_meta, f, ensure_ascii=False, indent=2)
-        # Publication enrichment is optional and offline at export time.
+        # Publication enrichment and the paper audit (scripts/paper_audit.py) are
+        # optional, built elsewhere and copied through unchanged.
         if data_dir:
-            for name in ("publication_metadata.json", "publication_audit.json"):
+            for name in ("publication_metadata.json", "publication_audit.json",
+                         "paper_audit.json", "trial_map.json"):
                 source = data_dir / name
                 if source.exists():
                     (out_dir / name).write_text(source.read_text(encoding="utf-8"), encoding="utf-8")

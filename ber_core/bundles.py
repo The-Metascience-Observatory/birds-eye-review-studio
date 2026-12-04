@@ -19,7 +19,7 @@ INPUTS = (
     "intervention_indication_map.json", "agent_canonical_map.json", "spray_types.csv",
     "clinical_staging_manifest.json", "trial_arm_splits.json",
     "mechanism_of_action.json", "trial_verdicts.csv", "publication_metadata.json",
-    "publication_audit.json", "doi_metadata.json",
+    "publication_audit.json", "doi_metadata.json", "paper_audit.json", "trial_map.json",
 )
 
 
