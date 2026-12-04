@@ -257,6 +257,25 @@ def _convert(args, project_dir: Path, papers_dir: Path) -> None:
     if not args.retry_failed:
         todo = [r for r in todo if not (r.dir / FAILED_MARKER).exists()]
 
+    # Optional restriction to a DOI list (an incremental update must not start
+    # converting every unconverted paper type in a large store). A missing file
+    # is an error rather than a silent fall back to the whole backlog.
+    if args.only_dois:
+        only_path = Path(args.only_dois)
+        if not only_path.exists():
+            print(f"ERROR: --only-dois file not found ({only_path}); refusing an "
+                  "unrestricted conversion", file=sys.stderr)
+            sys.exit(2)
+        import csv
+        from ber_core.evidence import norm_doi
+        with open(only_path, newline="", encoding="utf-8", errors="replace") as f:
+            only = {norm_doi(r[0]) for r in csv.reader(f)
+                    if r and r[0].strip().lower() not in ("doi", "")}
+        before = len(todo)
+        todo = [r for r in todo if norm_doi(r.paper_id) in only]
+        print(f"--only-dois: {len(todo)} of {before} unconverted PDFs are in the "
+              f"{len(only)}-DOI list")
+
     if not todo:
         print("\nNo PDFs found to convert.")
         if html_all_failed:
@@ -446,6 +465,9 @@ if __name__ == "__main__":
                         help="GROBID Docker image to use when auto-starting: "
                              "'crf' (lightweight, ~500 MB, default) or "
                              "'delft' (highest accuracy, ~8 GB)")
+    parser.add_argument("--only-dois", dest="only_dois", default=None,
+                        help="File of DOIs (one per line, or a 'doi' first column); "
+                             "convert only these papers")
     parser.add_argument("--limit", type=int, default=0,
                         help="Cap on PDFs to convert this run (0 = all)")
     parser.add_argument("--fix-docling", action="store_true",

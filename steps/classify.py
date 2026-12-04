@@ -39,6 +39,7 @@ from ber_core.claude_cli import (
     call_claude, parse_json_response, raise_if_auth_failed, run_halted, set_log_dest_dir,
     resolve_model,
 )
+from ber_core.evidence import norm_doi
 from ber_core import migrate_to_paper_store
 from ber_core import paper_store
 from ber_core.pregate import (
@@ -1545,6 +1546,23 @@ def cmd_screen(args):
                   f"abstract-only screening (from {relevant_csv})",
                   file=sys.stderr, flush=True)
 
+    # Optional restriction to a DOI list (an incremental update that should not
+    # re-walk every paper type in the store). A missing file is an error: falling
+    # back to an unrestricted screen would silently spend on the whole corpus.
+    only_path = getattr(args, "only_dois", None)
+    if only_path:
+        if not Path(only_path).exists():
+            print(f"  {RED}ERROR: --only-dois file not found ({only_path}); refusing an "
+                  f"unrestricted screen{RESET}", file=sys.stderr, flush=True)
+            sys.exit(2)
+        with open(only_path, newline="", encoding="utf-8", errors="replace") as f:
+            only = {norm_doi(r[0]) for r in csv.reader(f)
+                    if r and r[0].strip().lower() not in ("doi", "")}
+        before = len(papers)
+        papers = [(d, a, f) for d, a, f in papers if norm_doi(d) in only]
+        print(f"--only-dois: {len(papers)} of {before} papers are in the {len(only)}-DOI list",
+              file=sys.stderr, flush=True)
+
     # Resumability
     if args.redo and output_path.exists():
         output_path.unlink()
@@ -1768,6 +1786,9 @@ def main():
                           help="Limit number of papers to process (0 = all)")
     p_screen.add_argument("--redo", action="store_true",
                           help="Re-screen all papers, ignoring previous results")
+    p_screen.add_argument("--only-dois", dest="only_dois", default=None,
+                          help="File of DOIs (one per line, or a 'doi' first column); "
+                               "screen only these papers")
     p_screen.add_argument("--relevant-csv", default=None,
                           help="Classifications CSV; when screening the converted/ "
                                "store, relevant papers without a PDF are also "
@@ -1787,7 +1808,15 @@ def main():
                             "(default: projects/{slug}/data/escalation_dois.csv)")
     p_esc.add_argument("--config", required=True, help="The review's YAML config")
 
+    for _p in sub.choices.values():
+        _p.add_argument("--provider", default=None,
+                        help="LLM provider for screening (default: BER_SCREEN_PROVIDER, "
+                             "else anthropic_key with the key from ANTHROPIC_API_KEY or "
+                             "~/.config/ber/anthropic.env)")
     args = parser.parse_args()
+    if args.command != "escalate":
+        from ber_core.environment import use_screening_provider
+        use_screening_provider(args.provider)
 
     if args.command == "relevance":
         cmd_relevance(args)

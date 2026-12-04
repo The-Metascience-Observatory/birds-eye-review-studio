@@ -114,7 +114,7 @@ def _import_fetchpdf() -> None:
     """Bind fetchpdf's entry points (after any plugins installed themselves)."""
     global batch_fetch_pdfs, doi_to_safe_filename
     if batch_fetch_pdfs is None:
-        from fetchpdf import batch_fetch_pdfs as _batch
+        from fetchpdf2 import batch_fetch_pdfs as _batch
         batch_fetch_pdfs = _batch
     if doi_to_safe_filename is None:
         # fetchpdf's OWN filename encoder. Staging folders must be named with
@@ -531,6 +531,12 @@ def _file_and_report(args, project_dir, papers_dir, staging, rows, todo_canonica
                                valid_types=config.get("article_types") or None)
     if filed:
         print(f"\nFiled {len(filed)} paper(s) into their type folders")
+        # A paper whose type changed has moved; its eligible_* links still
+        # point at the old folder, and pass 2 would record it as "no text".
+        # classify.py relinks after its refile; this step must too.
+        relinked = paper_store.relink_buckets(project_dir, root=papers_dir)
+        if relinked:
+            print(f"Re-pointed {relinked} bucket link(s) at moved folders")
 
     # --- Report ----------------------------------------------------------
     # Re-derive from disk rather than from the result tuples: under

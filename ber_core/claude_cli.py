@@ -242,6 +242,65 @@ _AUTH_FAILURE_PHRASES = (
     "credential is no longer valid",
 )
 
+# Substrings that mean "this API key has no credit left". Not an expired
+# credential and not a quota window that resets: the key works again only once
+# someone buys credit. Matched, like every phrase here, on the CLI's own error
+# text only (see _failure_text), never on the model's answer.
+_CREDIT_EXHAUSTED_PHRASES = (
+    "credit balance is too low",
+    "credit balance too low",
+    "insufficient credit",
+    "purchase credits",
+)
+
+# --- prepaid key -> host login fallback --------------------------------------
+# A standalone run may start on a prepaid API key (BER_LLM_PROVIDER=anthropic_key)
+# and name BER_LLM_FALLBACK_PROVIDER=claude_cli. When the key runs out of credit
+# the run switches, once and process-wide, to the host's `claude` login instead
+# of recording every remaining paper as failed. Only `claude_cli` is a valid
+# fallback (same call path, different credential), and it is NEVER taken for a
+# scoped caller (llm_context / a managed run): a hosted user's exhausted key must
+# not start billing the operator's login.
+_FALLBACK_PROVIDERS = ("claude_cli",)
+_FALLBACK: dict[str, str] = {}
+_fallback_lock = threading.Lock()
+
+
+def fallback_active() -> bool:
+    """True once this process has switched from an exhausted key to its fallback."""
+    return bool(_FALLBACK)
+
+
+def _activate_fallback(identifier: str, output: str) -> bool:
+    """Switch to ``BER_LLM_FALLBACK_PROVIDER``; False when no fallback applies."""
+    if _PROVIDER_CTX.get() or _CRED_CTX.get() is not None \
+            or os.environ.get("BER_MANAGED_RUN") == "1":
+        return False
+    with _fallback_lock:
+        if _FALLBACK:
+            return True
+        name = os.environ.get("BER_LLM_FALLBACK_PROVIDER", "").strip().lower()
+        if not name:
+            return False
+        if name not in _FALLBACK_PROVIDERS:
+            print(f"  {YELLOW}WARN: BER_LLM_FALLBACK_PROVIDER={name!r} is not "
+                  f"supported (expected one of {list(_FALLBACK_PROVIDERS)}); "
+                  f"ignoring it{RESET}", file=sys.stderr, flush=True)
+            return False
+        _FALLBACK["provider"] = name
+        _FALLBACK["detail"] = (output or "").strip()[:300]
+    bar = "=" * 68
+    print(
+        f"\n  {YELLOW}{bar}\n"
+        f"  API CREDIT EXHAUSTED while calling {identifier}.\n"
+        f"  Switching this run to {name} (the host login) for every\n"
+        f"  remaining call. Nothing already written is affected.\n"
+        f"  {bar}{RESET}",
+        file=sys.stderr, flush=True,
+    )
+    return True
+
+
 # Set once, process-wide, the first time a credential is rejected.
 #
 # WHY A LATCH AND NOT AN EXCEPTION: every per-paper worker in classify.py /
@@ -391,6 +450,8 @@ def effective_provider() -> str:
     scoped = _PROVIDER_CTX.get()
     if scoped:
         return scoped.strip().lower()
+    if _FALLBACK:
+        return _FALLBACK["provider"]
     return os.environ.get("BER_LLM_PROVIDER", "codex_cli").strip().lower()
 
 
@@ -418,6 +479,10 @@ def _child_env() -> dict:
                 env[var] = value
     if creds is not None:
         env["BER_MANAGED_RUN"] = "1"
+    elif _FALLBACK:
+        # The exhausted key outranks the host login in the CLI's own precedence,
+        # so leaving it set would keep failing on the fallback too.
+        env.pop("ANTHROPIC_API_KEY", None)
     from ber_core.environment import enforce_credentials
     return enforce_credentials(env, effective_provider())
 
@@ -565,7 +630,8 @@ def _cli_call_claude(
     # the 5-hour session window is at/over the threshold until it resets.
     # Pass the model so the guard can apply the right WEEKLY ceiling: haiku is
     # cheap enough to run closer to the line than sonnet/opus.
-    if effective_provider() == "claude_cli":
+    used_provider = effective_provider()
+    if used_provider == "claude_cli":
         _usage_guard(model)
         if run_halted():
             return ClaudeResponse(elapsed=0.0)
@@ -610,6 +676,23 @@ def _cli_call_claude(
         envelope = _parse_envelope(raw)
         failure_raw = _failure_text(proc.stdout, proc.stderr, proc.returncode, envelope)
         failure = failure_raw.lower()
+
+        # Out of prepaid credit: switch to the fallback provider when one is
+        # configured and this call was not already running on it; otherwise it
+        # is as final as a rejected credential, so latch rather than marking
+        # every remaining paper as failed.
+        if any(phrase in failure for phrase in _CREDIT_EXHAUSTED_PHRASES):
+            if (used_provider not in _FALLBACK_PROVIDERS
+                    and _activate_fallback(identifier, failure_raw)):
+                used_provider = effective_provider()
+                if used_provider == "claude_cli":
+                    _usage_guard(model)
+                    if run_halted():
+                        return ClaudeResponse(elapsed=elapsed)
+                env = _child_env()
+                continue  # retry the same call on the fallback
+            _latch_auth_failure(identifier, failure_raw)
+            return ClaudeResponse(elapsed=elapsed)
 
         # Auth failure is checked BEFORE the usage-limit branch on purpose: some
         # expired-credential messages contain the word "limit", and treating one
